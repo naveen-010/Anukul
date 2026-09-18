@@ -1,0 +1,27 @@
+name: anukul
+description: A polished clickable prototype for adaptive sports movement analysis.
+publish_to: "none"
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/wheelchair_athlete.png
+  fonts:
+    - family: AdwaitaSans
+      fonts:
+        - asset: assets/fonts/AdwaitaSans-Regular.ttf
+        - asset: assets/fonts/AdwaitaSans-Italic.ttf
+          style: italic
