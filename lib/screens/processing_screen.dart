@@ -5,12 +5,28 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../navigation.dart';
+import '../models/analysis_result.dart';
 import '../services/analysis_service.dart';
+import '../services/propulsion_analyzer.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_widgets.dart';
+import '../widgets/journey_widgets.dart';
+import 'camera_screen.dart';
 import 'results_screen.dart';
 
 class ProcessingScreen extends StatefulWidget {
-  const ProcessingScreen({super.key});
+  const ProcessingScreen(
+      {required this.path,
+      required this.profile,
+      required this.isReference,
+      this.reference,
+      this.service,
+      super.key});
+  final String path;
+  final MovementProfile profile;
+  final bool isReference;
+  final AnalysisResult? reference;
+  final AnalysisService? service;
 
   @override
   State<ProcessingScreen> createState() => _ProcessingScreenState();
@@ -18,17 +34,20 @@ class ProcessingScreen extends StatefulWidget {
 
 class _ProcessingScreenState extends State<ProcessingScreen>
     with SingleTickerProviderStateMixin {
-  final AnalysisService _service = MockAnalysisService();
+  late final AnalysisService _service =
+      widget.service ?? MediaPipeAnalysisService();
   late final AnimationController _motion;
-  StreamSubscription<AnalysisProgress>? _subscription;
-  double _progress = 0.08;
+  StreamSubscription<double>? _subscription;
+  double _progress = 0;
   int _stage = 0;
+  String? _error;
+  bool _leaving = false;
 
   static const _stages = <String>[
-    'Athlete detected',
-    'Tracking upper-body movement',
-    'Measuring propulsion mechanics',
-    'Generating feedback',
+    'Opening on-device pose model',
+    'Tracking your selected arm',
+    'Checking usable measurements',
+    'Comparing with your reference',
   ];
 
   @override
@@ -38,34 +57,100 @@ class _ProcessingScreenState extends State<ProcessingScreen>
       vsync: this,
       duration: const Duration(milliseconds: 1800),
     )..repeat();
-    _subscription = _service.analyzeMockVideo().listen((event) {
-      if (!mounted) return;
-      setState(() {
-        _progress = event.progress;
-        _stage = event.stageIndex;
-      });
-      if (event.result != null) {
-        HapticFeedback.mediumImpact();
-        Navigator.pushReplacement(
-          context,
-          appRoute(
-            ResultsScreen(result: event.result!, fromAnalysis: true),
-            immersive: true,
-          ),
-        );
+    _run();
+  }
+
+  Future<void> _run() async {
+    try {
+      if (widget.service != null || MediaPipeAnalysisService.supported) {
+        _subscription = _service.progress.listen((progress) {
+          if (mounted && !_leaving) {
+            setState(() {
+              _progress = progress * .94;
+              _stage = 1;
+            });
+          }
+        }, onError: (Object _) {
+          /* The analysis Future carries actionable errors. */
+        });
       }
-    });
+      final video = await _service.analyze(widget.path);
+      if (!mounted || _leaving) return;
+      setState(() {
+        _stage = 2;
+        _progress = .96;
+      });
+      final result = PropulsionAnalyzer().measure(
+          video: video,
+          path: widget.path,
+          profile: widget.profile,
+          isReference: widget.isReference,
+          reference: widget.reference);
+      setState(() {
+        _stage = 3;
+        _progress = 1;
+      });
+      HapticFeedback.mediumImpact();
+      _leaving = true;
+      if (mounted) {
+        Navigator.pushReplacement(
+            context,
+            appRoute(ResultsScreen(result: result, fromAnalysis: true),
+                immersive: true));
+      }
+    } catch (e) {
+      if (mounted && !_leaving) {
+        setState(() => _error = e is AnalysisException
+            ? e.message
+            : 'This recording could not be analyzed. Try a different video.');
+      }
+    }
+  }
+
+  Future<void> _cancel() async {
+    if (_leaving) return;
+    _leaving = true;
+    try {
+      await _service.cancel();
+    } finally {
+      if (mounted) Navigator.pop(context);
+    }
   }
 
   @override
   void dispose() {
     _subscription?.cancel();
+    if (!_leaving) unawaited(_service.cancel());
     _motion.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_error != null) {
+      return JourneyPage(
+          eyebrow: 'Recording check',
+          title: 'Let’s get a\nclearer view.',
+          subtitle: 'No result is better than a misleading one.',
+          bottom: AppButton(
+              label: 'Choose another recording',
+              onPressed: () {
+                _leaving = true;
+                Navigator.pushReplacement(context,
+                    appRoute(CameraScreen(isReference: widget.isReference)));
+              }),
+          children: [
+            NoteCard(
+                title: 'Why this clip needs another try',
+                body: _error!,
+                icon: Icons.videocam_off_outlined),
+            const SizedBox(height: 24),
+            const StepRow('1', 'Same side, all three joints',
+                'Keep the selected shoulder, elbow and wrist visible, with one person in frame.'),
+            const StepRow('2', 'Several comfortable strokes',
+                'Use a 10–20 second clip. Keep the phone still and avoid forcing movement.'),
+          ]);
+    }
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     if (reduceMotion && _motion.isAnimating) _motion.stop();
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -77,6 +162,9 @@ class _ProcessingScreenState extends State<ProcessingScreen>
       ),
       child: PopScope(
         canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _cancel();
+        },
         child: Scaffold(
           backgroundColor: AppColors.forestDeep,
           body: SafeArea(
@@ -87,8 +175,7 @@ class _ProcessingScreenState extends State<ProcessingScreen>
                 AppSpace.xl,
                 AppSpace.xl,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: ListView(
                 children: [
                   Text(
                     'Analyzing your\nmovement',
@@ -99,12 +186,12 @@ class _ProcessingScreenState extends State<ProcessingScreen>
                   ),
                   const SizedBox(height: AppSpace.sm),
                   Text(
-                    'This usually takes a few moments.',
+                    'MediaPipe is reading your video locally.\nYour recording never leaves this device.',
                     style: context.text.bodyLarge?.copyWith(
                       color: AppColors.sage,
                     ),
                   ),
-                  const Spacer(),
+                  const SizedBox(height: 28),
                   Center(
                     child: AnimatedBuilder(
                       animation: _motion,
@@ -119,7 +206,7 @@ class _ProcessingScreenState extends State<ProcessingScreen>
                       ),
                     ),
                   ),
-                  const Spacer(),
+                  const SizedBox(height: 28),
                   _StageList(stages: _stages, activeIndex: _stage),
                   const SizedBox(height: AppSpace.xxl),
                   Row(
@@ -150,6 +237,11 @@ class _ProcessingScreenState extends State<ProcessingScreen>
                       ),
                     ],
                   ),
+                  const SizedBox(height: 16),
+                  TextButton(
+                      onPressed: _cancel,
+                      child: const Text('Cancel analysis',
+                          style: TextStyle(color: AppColors.mint))),
                 ],
               ),
             ),
@@ -209,13 +301,14 @@ class _StageList extends StatelessWidget {
                           : null,
                 ),
                 const SizedBox(width: AppSpace.sm),
-                Text(
+                Expanded(
+                    child: Text(
                   stages[index],
                   style: context.text.bodyMedium?.copyWith(
                     color: Colors.white,
                     fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                   ),
-                ),
+                )),
               ],
             ),
           ),

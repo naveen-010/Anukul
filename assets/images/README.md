@@ -1,0 +1,7 @@
+# Image provenance
+
+`wheelchair_court.png` is an AI-generated, labelled marketing illustration made with the built-in image-generation tool. It is not a patient/athlete recording, training dataset, or biomechanical reference. The original `wheelchair_athlete.png` is preserved but no longer bundled.
+
+Final generation prompt:
+
+> Use case: photorealistic-natural. Asset type: wide hero illustration for Anukul, premium adaptive-sports Android app, displayed in a 350x220 phone card. Generate a polished editorial photograph-style illustration of one adult Indian para-athlete in a compact handrim-propelled sports wheelchair on a quiet indoor badminton court. Strict side view, natural relaxed propulsion stroke, shoulder elbow wrist clearly visible. Correct compact court wheelchair with two large cambered wheels and small front castors, NOT a long three-wheel racing chair. Full head and entire chair remain visible with generous margin, athlete centered within middle 65% of canvas so a wide 1.65:1 crop never clips the head or wheels. Forest-green court backdrop, subtle badminton court markings, warm soft daylight, cream athletic top, sage shorts, natural skin textures. Calm serious athlete, no heroic cliches. Landscape 1536x1024 composition, no text, no logos, no skeleton or tracking overlays, no other people. This is a labelled marketing illustration, not medical or biomechanical evidence.

@@ -1,9 +1,6 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../models/analysis_result.dart';
 import '../theme/app_theme.dart';
 
 class PressableScale extends StatefulWidget {
@@ -38,6 +35,8 @@ class _PressableScaleState extends State<PressableScale> {
       button: true,
       enabled: widget.enabled,
       label: widget.semanticLabel,
+      excludeSemantics: widget.semanticLabel != null,
+      onTap: widget.enabled ? widget.onTap : null,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTapDown: widget.enabled ? (_) => _setPressed(true) : null,
@@ -89,8 +88,8 @@ class AppButton extends StatelessWidget {
       semanticLabel: label,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        height: 56,
-        padding: const EdgeInsets.symmetric(horizontal: 22),
+        constraints: const BoxConstraints(minHeight: 56),
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
         decoration: BoxDecoration(
           color: background,
           borderRadius: BorderRadius.circular(AppRadius.md),
@@ -122,8 +121,7 @@ class AppButton extends StatelessWidget {
             Flexible(
               child: Text(
                 label,
-                maxLines: 1,
-                overflow: TextOverflow.fade,
+                textAlign: TextAlign.center,
                 style: context.text.labelLarge?.copyWith(color: foreground),
               ),
             ),
@@ -276,247 +274,6 @@ class _BrandPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-class ScoreRing extends StatelessWidget {
-  const ScoreRing({
-    required this.score,
-    this.size = 154,
-    this.dark = false,
-    this.animate = true,
-    super.key,
-  });
-
-  final int score;
-  final double size;
-  final bool dark;
-  final bool animate;
-
-  @override
-  Widget build(BuildContext context) {
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: score / 100),
-      duration: animate && !reduceMotion
-          ? const Duration(milliseconds: 1100)
-          : Duration.zero,
-      curve: Curves.easeOutCubic,
-      builder: (context, progress, _) {
-        return SizedBox.square(
-          dimension: size,
-          child: CustomPaint(
-            painter: _ScoreRingPainter(progress: progress, dark: dark),
-            child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '${(score * progress / (score / 100)).round()}',
-                    style: context.text.displayLarge?.copyWith(
-                      color: dark ? AppColors.paper : AppColors.forestDeep,
-                      fontSize: size * 0.31,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  Text(
-                    'MOVEMENT SCORE',
-                    style: context.text.bodySmall?.copyWith(
-                      color: dark ? AppColors.sage : AppColors.inkMuted,
-                      fontSize: 9,
-                      letterSpacing: 0.8,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _ScoreRingPainter extends CustomPainter {
-  const _ScoreRingPainter({required this.progress, required this.dark});
-
-  final double progress;
-  final bool dark;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final center = rect.center;
-    final radius = size.shortestSide / 2 - 8;
-    final track = Paint()
-      ..color = dark ? Colors.white12 : AppColors.sageSoft
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 8;
-    final value = Paint()
-      ..color = dark ? AppColors.mint : AppColors.forest
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 8
-      ..strokeCap = StrokeCap.round;
-    canvas.drawCircle(center, radius, track);
-    canvas.drawArc(
-      Rect.fromCircle(center: center, radius: radius),
-      -math.pi / 2,
-      math.pi * 2 * progress,
-      false,
-      value,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _ScoreRingPainter oldDelegate) =>
-      oldDelegate.progress != progress || oldDelegate.dark != dark;
-}
-
-class ProgressChart extends StatelessWidget {
-  const ProgressChart({required this.points, super.key});
-
-  final List<ProgressPoint> points;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      label: 'Movement score increased from 68 to 82 over four weeks',
-      image: true,
-      child: SizedBox(
-        width: double.infinity,
-        height: 190,
-        child: CustomPaint(
-          painter: _ProgressPainter(points),
-        ),
-      ),
-    );
-  }
-}
-
-class _ProgressPainter extends CustomPainter {
-  const _ProgressPainter(this.points);
-
-  final List<ProgressPoint> points;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const left = 16.0;
-    const top = 18.0;
-    const right = 16.0;
-    const bottom = 34.0;
-    final usableW = size.width - left - right;
-    final usableH = size.height - top - bottom;
-    final path = Path();
-    final fill = Path();
-    final offsets = <Offset>[];
-
-    for (var i = 0; i < points.length; i++) {
-      final x = left + usableW * i / (points.length - 1);
-      final normalized = (points[i].score - 60) / 30;
-      final y = top + usableH * (1 - normalized.clamp(0, 1));
-      offsets.add(Offset(x, y));
-      if (i == 0) {
-        path.moveTo(x, y);
-      } else {
-        final previous = offsets[i - 1];
-        final midX = (previous.dx + x) / 2;
-        path.cubicTo(midX, previous.dy, midX, y, x, y);
-      }
-    }
-
-    fill
-      ..addPath(path, Offset.zero)
-      ..lineTo(offsets.last.dx, size.height - bottom)
-      ..lineTo(offsets.first.dx, size.height - bottom)
-      ..close();
-
-    canvas.drawPath(
-      fill,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0x4D8DB39A), Color(0x008DB39A)],
-        ).createShader(Offset.zero & size),
-    );
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = AppColors.forest
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3.5
-        ..strokeCap = StrokeCap.round,
-    );
-
-    final dotPaint = Paint()..color = AppColors.forest;
-    final haloPaint = Paint()..color = AppColors.paper;
-    for (final point in offsets) {
-      canvas.drawCircle(point, 6, haloPaint);
-      canvas.drawCircle(point, 3.5, dotPaint);
-    }
-
-    final labelPainter = TextPainter(textDirection: TextDirection.ltr);
-    for (var i = 0; i < points.length; i++) {
-      labelPainter.text = TextSpan(
-        text: points[i].label,
-        style: const TextStyle(
-          color: AppColors.inkMuted,
-          fontSize: 11,
-          fontFamily: 'AdwaitaSans',
-        ),
-      );
-      labelPainter.layout();
-      labelPainter.paint(
-        canvas,
-        Offset(
-          offsets[i].dx - labelPainter.width / 2,
-          size.height - labelPainter.height,
-        ),
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _ProgressPainter oldDelegate) =>
-      oldDelegate.points != points;
-}
-
-class TrackingOverlay extends StatelessWidget {
-  const TrackingOverlay({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(child: CustomPaint(painter: _TrackingPainter()));
-  }
-}
-
-class _TrackingPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final points = <Offset>[
-      Offset(size.width * 0.52, size.height * 0.34),
-      Offset(size.width * 0.42, size.height * 0.47),
-      Offset(size.width * 0.33, size.height * 0.63),
-      Offset(size.width * 0.55, size.height * 0.51),
-      Offset(size.width * 0.50, size.height * 0.69),
-    ];
-    final linePaint = Paint()
-      ..color = AppColors.mint.withValues(alpha: 0.9)
-      ..strokeWidth = 2.2
-      ..strokeCap = StrokeCap.round;
-    canvas
-      ..drawLine(points[0], points[1], linePaint)
-      ..drawLine(points[1], points[2], linePaint)
-      ..drawLine(points[0], points[3], linePaint)
-      ..drawLine(points[3], points[4], linePaint);
-    for (final point in points) {
-      canvas.drawCircle(point, 6, Paint()..color = Colors.white);
-      canvas.drawCircle(point, 3.5, Paint()..color = AppColors.forest);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
 Future<void> showFeatureSheet(
   BuildContext context, {
   required String title,
@@ -529,7 +286,8 @@ Future<void> showFeatureSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (context) => Padding(
+    builder: (context) => SingleChildScrollView(
+        child: Padding(
       padding: EdgeInsets.fromLTRB(
         AppSpace.xl,
         AppSpace.sm,
@@ -568,7 +326,7 @@ Future<void> showFeatureSheet(
           ),
         ],
       ),
-    ),
+    )),
   );
 }
 

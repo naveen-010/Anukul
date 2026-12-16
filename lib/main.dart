@@ -5,7 +5,7 @@ import 'app_state.dart';
 import 'screens/splash_screen.dart';
 import 'theme/app_theme.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -18,18 +18,21 @@ void main() {
       systemNavigationBarDividerColor: Colors.transparent,
     ),
   );
-  runApp(const AnukulApp());
+  final state = AnukulState();
+  await state.load();
+  runApp(AnukulApp(state: state));
 }
 
 class AnukulApp extends StatefulWidget {
-  const AnukulApp({super.key});
+  const AnukulApp({this.state, super.key});
+  final AnukulState? state;
 
   @override
   State<AnukulApp> createState() => _AnukulAppState();
 }
 
 class _AnukulAppState extends State<AnukulApp> {
-  final _state = AnukulState();
+  late final _state = widget.state ?? AnukulState();
 
   @override
   void dispose() {

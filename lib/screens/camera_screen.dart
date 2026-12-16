@@ -1,512 +1,412 @@
 import 'dart:async';
-
+import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-
+import 'package:image_picker/image_picker.dart';
+import '../app_state.dart';
 import '../navigation.dart';
+import '../services/analysis_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_widgets.dart';
+import '../widgets/journey_widgets.dart';
+import '../widgets/video_review.dart';
 import 'processing_screen.dart';
-
-enum _CaptureState { idle, recording, ready }
+import 'demo_screen.dart';
 
 class CameraScreen extends StatefulWidget {
-  const CameraScreen({super.key});
-
+  const CameraScreen({required this.isReference, this.demo = false, super.key});
+  final bool isReference;
+  final bool demo;
   @override
   State<CameraScreen> createState() => _CameraScreenState();
 }
 
-class _CameraScreenState extends State<CameraScreen> {
-  _CaptureState _state = _CaptureState.idle;
+class _CameraScreenState extends State<CameraScreen>
+    with WidgetsBindingObserver {
+  CameraController? _camera;
   Timer? _timer;
-  int _seconds = 0;
-  bool _fromGallery = false;
+  final _watch = Stopwatch();
+  bool _recording = false, _busy = false, _picking = false;
+  int _seconds = 0, _generation = 0;
+  String? _path, _error;
+  Future<void> _released = Future.value();
 
-  void _startRecording() {
-    HapticFeedback.mediumImpact();
-    setState(() {
-      _state = _CaptureState.recording;
-      _seconds = 0;
-      _fromGallery = false;
-    });
-    _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _recover();
+  }
+
+  Future<void> _recover() async {
+    if (!MediaPipeAnalysisService.supported) {
+      setState(() => _error =
+          'Recording and analysis are available in the Android app. Install the APK to continue.');
+      return;
+    }
+    try {
+      final lost = await ImagePicker().retrieveLostData();
       if (!mounted) return;
-      setState(() => _seconds++);
-      if (_seconds >= 4) _stopRecording();
-    });
+      if (lost.files?.isNotEmpty == true) {
+        setState(() => _path = lost.files!.first.path);
+        return;
+      }
+    } catch (_) {
+      /* Fresh camera remains available if the picker had no recovery. */
+    }
+    await _initialize();
   }
 
-  void _stopRecording() {
+  Future<void> _release() async {
+    _generation++;
     _timer?.cancel();
-    if (_state != _CaptureState.recording) return;
-    HapticFeedback.selectionClick();
-    setState(() => _state = _CaptureState.ready);
+    _watch.stop();
+    final old = _camera;
+    _camera = null;
+    if (old != null) {
+      _released = old.dispose();
+      await _released;
+    }
   }
 
-  void _importVideo() {
-    HapticFeedback.selectionClick();
+  Future<void> _initialize() async {
+    if (!MediaPipeAnalysisService.supported || !mounted) return;
+    final generation = ++_generation;
     setState(() {
-      _state = _CaptureState.ready;
-      _fromGallery = true;
-      _seconds = 6;
+      _busy = true;
+      _error = null;
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Row(
-          children: [
-            Icon(Icons.check_circle_rounded, color: AppColors.mint),
-            SizedBox(width: 10),
-            Text('Demo training video selected'),
-          ],
-        ),
-      ),
-    );
+    CameraController? controller;
+    try {
+      await _released;
+      if (!mounted || generation != _generation) return;
+      final cameras = await availableCameras();
+      if (!mounted || generation != _generation) return;
+      if (cameras.isEmpty) {
+        throw CameraException(
+            'missing', 'No camera found. Import a video instead.');
+      }
+      final rear =
+          cameras.where((c) => c.lensDirection == CameraLensDirection.back);
+      controller = CameraController(
+          rear.isNotEmpty ? rear.first : cameras.first, ResolutionPreset.high,
+          enableAudio: false);
+      await controller.initialize();
+      await controller.lockCaptureOrientation(DeviceOrientation.portraitUp);
+      if (!mounted || generation != _generation) {
+        await controller.dispose();
+        return;
+      }
+      setState(() => _camera = controller);
+    } catch (_) {
+      await controller?.dispose();
+      if (mounted && generation == _generation) {
+        setState(() => _error =
+            'Camera unavailable. Allow camera access in Android Settings, then retry—or import a video.');
+      }
+    } finally {
+      if (mounted && generation == _generation) setState(() => _busy = false);
+    }
   }
 
-  void _retake() {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_picking || _path != null) return;
+    if (state == AppLifecycleState.inactive && _camera != null) {
+      final interrupted = _recording;
+      _release();
+      setState(() {
+        _recording = false;
+        _busy = false;
+        if (interrupted) _error = 'Recording interrupted. Please record again.';
+      });
+    } else if (state == AppLifecycleState.resumed &&
+        _camera == null &&
+        !_busy) {
+      _initialize();
+    }
+  }
+
+  Future<void> _record() async {
+    if (_busy || _camera == null) return;
+    setState(() => _busy = true);
+    final generation = _generation;
+    try {
+      await _camera!.startVideoRecording();
+      if (!mounted || generation != _generation) return;
+      _watch
+        ..reset()
+        ..start();
+      HapticFeedback.mediumImpact();
+      setState(() {
+        _recording = true;
+        _seconds = 0;
+      });
+      _timer = Timer.periodic(const Duration(milliseconds: 250), (_) {
+        if (!mounted) return;
+        setState(() => _seconds = _watch.elapsed.inSeconds);
+        if (_seconds >= 20 && !_busy) _stop();
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Could not start recording. Please retry.');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _stop() async {
+    if (_busy || !_recording || _camera == null) return;
+    setState(() => _busy = true);
     _timer?.cancel();
+    _watch.stop();
+    try {
+      final video = await _camera!.stopVideoRecording();
+      await _release();
+      if (mounted) setState(() => _path = video.path);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Recording could not be saved. Please retry.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _recording = false;
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _import() async {
+    if (_busy || _recording) return;
     setState(() {
-      _state = _CaptureState.idle;
-      _seconds = 0;
-      _fromGallery = false;
+      _picking = true;
+      _busy = true;
     });
+    await _release();
+    try {
+      final video = await ImagePicker().pickVideo(source: ImageSource.gallery);
+      if (!mounted) return;
+      if (video != null) {
+        setState(() {
+          _path = video.path;
+          _error = null;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Could not open this video. Try another file.');
+      }
+    } finally {
+      _picking = false;
+      if (mounted) {
+        setState(() => _busy = false);
+        if (_path == null) await _initialize();
+      }
+    }
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _release();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final isReady = _state == _CaptureState.ready;
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.light,
-        systemNavigationBarColor: Color(0xFF081B17),
-        systemNavigationBarIconBrightness: Brightness.light,
-      ),
-      child: Scaffold(
-        backgroundColor: const Color(0xFF081B17),
-        body: Stack(
-          fit: StackFit.expand,
+    final profile = AnukulScope.of(context).profile;
+    if (_path != null) {
+      return JourneyPage(
+          eyebrow: 'Review recording',
+          title: 'Ready to look closer?',
+          subtitle: widget.demo
+              ? 'Review your recording, then open the prepared badminton demo.'
+              : 'Check that your ${profile.sideLabel.toLowerCase()} arm stays in view. We analyze 5–25 second clips.',
+          bottom: AppButton(
+              label: widget.demo
+                  ? 'Show analysis'
+                  : widget.isReference
+                      ? 'Analyze my reference'
+                      : 'Analyze this session',
+              icon: Icons.auto_graph_rounded,
+              onPressed: () => Navigator.pushReplacement(
+                  context,
+                  appRoute(
+                      widget.demo
+                          ? const DemoProcessingScreen()
+                          : ProcessingScreen(
+                              path: _path!,
+                              profile: profile,
+                              isReference: widget.isReference,
+                              reference: AnukulScope.of(context).reference),
+                      immersive: true))),
           children: [
-            Image.asset(
-              'assets/images/wheelchair_athlete.png',
-              fit: BoxFit.cover,
-              alignment: const Alignment(0, 0.2),
-              color: _state == _CaptureState.recording
-                  ? Colors.black.withValues(alpha: 0.08)
-                  : null,
-              colorBlendMode: BlendMode.darken,
-            ),
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  stops: [0, 0.25, 0.64, 1],
-                  colors: [
-                    Color(0xB8081B17),
-                    Color(0x22081B17),
-                    Color(0x15081B17),
-                    Color(0xE6081B17),
-                  ],
-                ),
-              ),
-            ),
-            SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpace.md,
-                  AppSpace.sm,
-                  AppSpace.md,
-                  AppSpace.lg,
-                ),
-                child: Column(
-                  children: [
-                    _CameraTopBar(
-                      state: _state,
-                      seconds: _seconds,
-                      onHelp: () => showFeatureSheet(
-                        context,
-                        title: 'Side-view framing',
-                        description:
-                            'Keep the full wheelchair and your upper body inside the guide. Leave a little room in front of the chair.',
-                        icon: Icons.center_focus_strong_rounded,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpace.lg),
-                    Expanded(
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          const CustomPaint(painter: _FrameGuidePainter()),
-                          if (!isReady)
-                            Align(
-                              alignment: Alignment.topCenter,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: AppSpace.md,
-                                  vertical: AppSpace.sm,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.42),
-                                  borderRadius: BorderRadius.circular(
-                                    AppRadius.pill,
-                                  ),
-                                ),
-                                child: Text(
-                                  'Keep your upper body and wheelchair inside the frame',
-                                  textAlign: TextAlign.center,
-                                  style: context.text.bodySmall?.copyWith(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          if (isReady)
-                            Center(
-                              child: Container(
-                                width: 64,
-                                height: 64,
-                                decoration: BoxDecoration(
-                                  color:
-                                      AppColors.paper.withValues(alpha: 0.94),
-                                  shape: BoxShape.circle,
-                                  boxShadow: const [
-                                    BoxShadow(
-                                      color: Colors.black26,
-                                      blurRadius: 24,
-                                    ),
-                                  ],
-                                ),
-                                child: const Icon(
-                                  Icons.play_arrow_rounded,
-                                  color: AppColors.forest,
-                                  size: 34,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: AppSpace.lg),
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 260),
-                      child: isReady
-                          ? _ReadyControls(
-                              key: const ValueKey('ready'),
-                              fromGallery: _fromGallery,
-                              seconds: _seconds,
-                              onRetake: _retake,
-                              onUse: () => Navigator.push(
-                                context,
-                                appRoute(
-                                  const ProcessingScreen(),
-                                  immersive: true,
-                                ),
-                              ),
-                            )
-                          : _RecordingControls(
-                              key: const ValueKey('recording'),
-                              isRecording: _state == _CaptureState.recording,
-                              onRecord: _state == _CaptureState.recording
-                                  ? _stopRecording
-                                  : _startRecording,
-                              onGallery: _importVideo,
-                              onSwitch: () => showFeatureSheet(
-                                context,
-                                title: 'Camera switch',
-                                description:
-                                    'The mock camera uses one prepared view. Camera switching will be enabled with real capture.',
-                                icon: Icons.cameraswitch_outlined,
-                              ),
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+            AppCard(child: VideoReview(path: _path!, key: ValueKey(_path))),
+            const SizedBox(height: 20),
+            NoteCard(
+                title:
+                    widget.demo ? 'Prepared demo output' : 'On-device analysis',
+                body: widget.demo
+                    ? 'Every recording opens the bundled badminton sample and its precomputed MediaPipe landmarks. This recording is not analyzed or uploaded.'
+                    : 'The next step uses the actual video frames. Low-confidence joints will be left out, never filled in.'),
+            const SizedBox(height: 20),
+            AppButton(
+                label: 'Record again',
+                variant: AppButtonVariant.tonal,
+                onPressed: () async {
+                  setState(() {
+                    _path = null;
+                    _error = null;
+                  });
+                  await _initialize();
+                }),
+          ]);
+    }
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light,
+        child: PopScope(
+            canPop: !_recording && !_busy,
+            child: Scaffold(
+              backgroundColor: AppColors.forestDeep,
+              body: SafeArea(
+                  child: Column(children: [
+                Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 20, 12),
+                    child: Row(children: [
+                      IconButton(
+                          tooltip: 'Back',
+                          onPressed: _recording || _busy
+                              ? null
+                              : () => Navigator.pop(context),
+                          icon: const Icon(Icons.arrow_back_rounded,
+                              color: AppColors.paper)),
+                      const Spacer(),
+                      Pill(
+                          widget.demo
+                              ? 'Recording · Demo'
+                              : '${profile.sideLabel} side · ${widget.isReference ? 'Reference' : 'Training'}',
+                          dark: true)
+                    ])),
+                Expanded(
+                    child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: ClipRRect(
+                            borderRadius: BorderRadius.circular(24),
+                            child: ColoredBox(
+                                color: Colors.black26,
+                                child: Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      if (_camera?.value.isInitialized == true)
+                                        Center(child: CameraPreview(_camera!))
+                                      else
+                                        Padding(
+                                            padding: const EdgeInsets.all(24),
+                                            child: Column(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.center,
+                                                children: [
+                                                  const Icon(
+                                                      Icons.videocam_outlined,
+                                                      size: 52,
+                                                      color: AppColors.sage),
+                                                  const SizedBox(height: 20),
+                                                  Text(
+                                                      _error ??
+                                                          'Preparing your camera…',
+                                                      textAlign:
+                                                          TextAlign.center,
+                                                      style: context
+                                                          .text.bodyLarge
+                                                          ?.copyWith(
+                                                              color: AppColors
+                                                                  .paper)),
+                                                  if (!_busy &&
+                                                      MediaPipeAnalysisService
+                                                          .supported)
+                                                    TextButton(
+                                                        onPressed: _initialize,
+                                                        child: const Text(
+                                                            'Retry camera',
+                                                            style: TextStyle(
+                                                                color: AppColors
+                                                                    .mint)))
+                                                ])),
+                                      if (_camera?.value.isInitialized == true)
+                                        Positioned(
+                                            top: 16,
+                                            left: 16,
+                                            right: 16,
+                                            child: Text(
+                                                'Shoulder • elbow • wrist\nKeep all three in frame',
+                                                textAlign: TextAlign.center,
+                                                style: context.text.bodyMedium
+                                                    ?.copyWith(
+                                                        color: Colors.white,
+                                                        shadows: [
+                                                      const Shadow(
+                                                          blurRadius: 10)
+                                                    ]))),
+                                      if (_recording)
+                                        Positioned(
+                                            bottom: 16,
+                                            child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 16,
+                                                        vertical: 10),
+                                                decoration: BoxDecoration(
+                                                    color: AppColors.danger,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            99)),
+                                                child: Text(
+                                                    'REC  00:${_seconds.toString().padLeft(2, '0')} / 00:20',
+                                                    style: const TextStyle(
+                                                        color: Colors.white,
+                                                        fontWeight:
+                                                            FontWeight.w700)))),
+                                    ]))))),
+                Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(children: [
+                      Text(
+                          _recording
+                              ? 'Repeat comfortable strokes. Stop at any time.'
+                              : 'Record 10–20 seconds. Audio is off.',
+                          textAlign: TextAlign.center,
+                          style: context.text.bodySmall
+                              ?.copyWith(color: AppColors.sageSoft)),
+                      const SizedBox(height: 18),
+                      AppButton(
+                          label:
+                              _recording ? 'Stop recording' : 'Start recording',
+                          icon: _recording
+                              ? Icons.stop_rounded
+                              : Icons.fiber_manual_record_rounded,
+                          loading: _busy,
+                          variant: AppButtonVariant.tonal,
+                          onPressed: _camera == null
+                              ? null
+                              : _recording
+                                  ? _stop
+                                  : _record),
+                      const SizedBox(height: 8),
+                      TextButton.icon(
+                          onPressed: _busy ||
+                                  _recording ||
+                                  !MediaPipeAnalysisService.supported
+                              ? null
+                              : _import,
+                          icon: const Icon(Icons.video_library_outlined),
+                          label: const Text('Import a video'),
+                          style: TextButton.styleFrom(
+                              foregroundColor: AppColors.mint)),
+                    ])),
+              ])),
+            )));
   }
-}
-
-class _CameraTopBar extends StatelessWidget {
-  const _CameraTopBar({
-    required this.state,
-    required this.seconds,
-    required this.onHelp,
-  });
-
-  final _CaptureState state;
-  final int seconds;
-  final VoidCallback onHelp;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        const AppBackButton(dark: true),
-        const Spacer(),
-        AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          height: 42,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          decoration: BoxDecoration(
-            color: state == _CaptureState.recording
-                ? const Color(0xCC731F1B)
-                : Colors.black.withValues(alpha: 0.42),
-            borderRadius: BorderRadius.circular(AppRadius.pill),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (state == _CaptureState.recording) ...[
-                const Icon(Icons.circle, color: Color(0xFFFF8F86), size: 11),
-                const SizedBox(width: 8),
-                Text(
-                  '00:${seconds.toString().padLeft(2, '0')}',
-                  style: context.text.bodySmall?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ] else
-                Text(
-                  'SIDE VIEW',
-                  style: context.text.bodySmall?.copyWith(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.8,
-                    fontSize: 10,
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const Spacer(),
-        IconButton.filledTonal(
-          onPressed: onHelp,
-          icon: const Icon(Icons.help_outline_rounded),
-          color: Colors.white,
-          style: IconButton.styleFrom(
-            backgroundColor: Colors.black38,
-            minimumSize: const Size(48, 48),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _RecordingControls extends StatelessWidget {
-  const _RecordingControls({
-    required this.isRecording,
-    required this.onRecord,
-    required this.onGallery,
-    required this.onSwitch,
-    super.key,
-  });
-
-  final bool isRecording;
-  final VoidCallback onRecord;
-  final VoidCallback onGallery;
-  final VoidCallback onSwitch;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceAround,
-      children: [
-        _CameraAction(
-          icon: Icons.video_library_outlined,
-          label: 'Import',
-          onTap: onGallery,
-        ),
-        Semantics(
-          label: isRecording ? 'Stop recording' : 'Start recording',
-          button: true,
-          child: GestureDetector(
-            onTap: onRecord,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              width: 82,
-              height: 82,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 4),
-              ),
-              alignment: Alignment.center,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                width: isRecording ? 34 : 64,
-                height: isRecording ? 34 : 64,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE85D55),
-                  shape: isRecording ? BoxShape.rectangle : BoxShape.circle,
-                  borderRadius: isRecording ? BorderRadius.circular(9) : null,
-                ),
-              ),
-            ),
-          ),
-        ),
-        _CameraAction(
-          icon: Icons.cameraswitch_outlined,
-          label: 'Switch',
-          onTap: onSwitch,
-        ),
-      ],
-    );
-  }
-}
-
-class _ReadyControls extends StatelessWidget {
-  const _ReadyControls({
-    required this.fromGallery,
-    required this.seconds,
-    required this.onRetake,
-    required this.onUse,
-    super.key,
-  });
-
-  final bool fromGallery;
-  final int seconds;
-  final VoidCallback onRetake;
-  final VoidCallback onUse;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(AppSpace.md),
-      decoration: BoxDecoration(
-        color: AppColors.paper.withValues(alpha: 0.96),
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-      ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.check_circle_rounded, color: AppColors.success),
-              const SizedBox(width: AppSpace.xs),
-              Expanded(
-                child: Text(
-                  fromGallery
-                      ? 'Training video ready'
-                      : '${seconds.clamp(1, 99)} second capture ready',
-                  style: context.text.titleMedium,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpace.md),
-          Row(
-            children: [
-              Expanded(
-                child: AppButton(
-                  label: 'Retake',
-                  variant: AppButtonVariant.tonal,
-                  onPressed: onRetake,
-                ),
-              ),
-              const SizedBox(width: AppSpace.sm),
-              Expanded(
-                child: AppButton(
-                  label: 'Use Video',
-                  onPressed: onUse,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CameraAction extends StatelessWidget {
-  const _CameraAction({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      label: label,
-      button: true,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppRadius.md),
-        child: SizedBox(
-          width: 66,
-          height: 62,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, color: Colors.white, size: 25),
-              const SizedBox(height: 4),
-              Text(
-                label,
-                style: context.text.bodySmall?.copyWith(
-                  color: Colors.white,
-                  fontSize: 11,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _FrameGuidePainter extends CustomPainter {
-  const _FrameGuidePainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Rect.fromLTWH(
-      12,
-      size.height * 0.13,
-      size.width - 24,
-      size.height * 0.7,
-    );
-    final paint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.78)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..strokeCap = StrokeCap.round;
-    const corner = 32.0;
-    final path = Path()
-      ..moveTo(rect.left, rect.top + corner)
-      ..lineTo(rect.left, rect.top)
-      ..lineTo(rect.left + corner, rect.top)
-      ..moveTo(rect.right - corner, rect.top)
-      ..lineTo(rect.right, rect.top)
-      ..lineTo(rect.right, rect.top + corner)
-      ..moveTo(rect.right, rect.bottom - corner)
-      ..lineTo(rect.right, rect.bottom)
-      ..lineTo(rect.right - corner, rect.bottom)
-      ..moveTo(rect.left + corner, rect.bottom)
-      ..lineTo(rect.left, rect.bottom)
-      ..lineTo(rect.left, rect.bottom - corner);
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

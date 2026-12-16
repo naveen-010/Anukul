@@ -15,7 +15,7 @@ android {
 
     defaultConfig {
         applicationId = "com.anukul.app"
-        minSdk = flutter.minSdkVersion
+        minSdk = 24
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -26,6 +26,10 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+}
+
+dependencies {
+    implementation("com.google.mediapipe:tasks-vision:0.10.35")
 }
 
 kotlin {

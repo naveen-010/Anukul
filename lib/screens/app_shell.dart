@@ -6,7 +6,7 @@ import '../theme/app_theme.dart';
 import 'home_screen.dart';
 import 'profile_screen.dart';
 import 'progress_screen.dart';
-import 'setup_screen.dart';
+import 'demo_screen.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({this.initialIndex = 0, super.key});
@@ -29,7 +29,7 @@ class _AppShellState extends State<AppShell> {
   void _select(int index) {
     HapticFeedback.selectionClick();
     if (index == 1) {
-      Navigator.push(context, appRoute(const SetupScreen()));
+      Navigator.push(context, appRoute(const VideoSourceScreen()));
       return;
     }
     setState(() => _index = index);

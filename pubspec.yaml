@@ -1,7 +1,7 @@
 name: anukul
-description: A polished clickable prototype for adaptive sports movement analysis.
+description: Personal-reference video analysis for wheelchair propulsion.
 publish_to: "none"
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -9,8 +9,14 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  camera: ^0.12.1
+  image_picker: ^1.2.3
+  video_player: ^2.14.0
+  path_provider: ^2.1.5
 
 dev_dependencies:
+  integration_test:
+    sdk: flutter
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
@@ -18,7 +24,9 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/images/wheelchair_athlete.png
+    - assets/images/wheelchair_court.png
+    - assets/demo/wheelchair_badminton.mp4
+    - assets/demo/wheelchair_badminton.json
   fonts:
     - family: AdwaitaSans
       fonts:

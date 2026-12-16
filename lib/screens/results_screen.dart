@@ -1,504 +1,282 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-
 import '../app_state.dart';
 import '../models/analysis_result.dart';
 import '../navigation.dart';
+import '../services/propulsion_analyzer.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_widgets.dart';
+import '../widgets/journey_widgets.dart';
+import '../widgets/video_review.dart';
 import 'app_shell.dart';
+import 'setup_screen.dart';
 import 'drill_screen.dart';
 
-class ResultsScreen extends StatelessWidget {
-  const ResultsScreen({
-    required this.result,
-    this.fromAnalysis = false,
-    super.key,
-  });
-
+class ResultsScreen extends StatefulWidget {
+  const ResultsScreen(
+      {required this.result, this.fromAnalysis = false, super.key});
   final AnalysisResult result;
   final bool fromAnalysis;
+  @override
+  State<ResultsScreen> createState() => _ResultsScreenState();
+}
 
-  void _close(BuildContext context) {
-    if (fromAnalysis) {
-      Navigator.of(context).pushAndRemoveUntil(
-        appRoute(const AppShell()),
-        (route) => false,
-      );
-    } else {
-      Navigator.maybePop(context);
+class _ResultsScreenState extends State<ResultsScreen> {
+  bool _saving = false;
+  late AnalysisResult _result = widget.result;
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    try {
+      final saved = await AnukulScope.of(context).save(_result);
+      if (!mounted) return;
+      setState(() => _result = saved);
+      HapticFeedback.mediumImpact();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(_result.isReference
+              ? 'Your personal reference is ready.'
+              : 'Session saved on this device.')));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content:
+                Text('Could not save. Check device storage and try again.')));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
-  void _openProgress(BuildContext context) {
-    Navigator.of(context).pushAndRemoveUntil(
-      appRoute(const AppShell(initialIndex: 2)),
-      (route) => false,
-    );
-  }
-
+  void _home(int tab) => Navigator.pushAndRemoveUntil(
+      context, appRoute(AppShell(initialIndex: tab)), (_) => false);
   @override
   Widget build(BuildContext context) {
-    final appState = AnukulScope.of(context);
+    final r = _result;
+    final saved = AnukulScope.of(context).hasSaved(r.id);
     return Scaffold(
-      body: CustomScrollView(
-        physics: const BouncingScrollPhysics(),
-        slivers: [
-          SliverAppBar(
-            pinned: true,
-            backgroundColor: AppColors.cream.withValues(alpha: 0.96),
-            surfaceTintColor: Colors.transparent,
-            leadingWidth: 72,
-            leading: Padding(
-              padding: const EdgeInsets.only(left: AppSpace.md),
-              child: IconButton.filledTonal(
-                onPressed: () => _close(context),
-                icon: Icon(fromAnalysis
-                    ? Icons.close_rounded
-                    : Icons.arrow_back_rounded),
-                style: IconButton.styleFrom(
-                  backgroundColor: AppColors.paper,
-                  minimumSize: const Size(48, 48),
-                ),
-              ),
-            ),
-            actions: [
-              Padding(
-                padding: const EdgeInsets.only(right: AppSpace.md),
-                child: IconButton.filledTonal(
-                  onPressed: () => showFeatureSheet(
-                    context,
-                    title: 'Session details',
-                    description:
-                        'Side-view wheelchair propulsion analysis recorded today. All values in this prototype are sample data.',
-                    icon: Icons.info_outline_rounded,
-                  ),
-                  icon: const Icon(Icons.more_horiz_rounded),
-                  style: IconButton.styleFrom(
-                    backgroundColor: AppColors.paper,
-                    minimumSize: const Size(48, 48),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpace.lg,
-              AppSpace.sm,
-              AppSpace.lg,
-              AppSpace.xxxl,
-            ),
-            sliver: SliverList.list(
-              children: [
-                Text('Session Analysis', style: context.text.headlineLarge),
-                const SizedBox(height: 5),
-                Text(
-                  result.title,
-                  style: context.text.bodyLarge?.copyWith(
-                    color: AppColors.inkMuted,
-                  ),
-                ),
-                const SizedBox(height: AppSpace.xl),
-                _ScoreHero(result: result),
-                const SizedBox(height: AppSpace.xxl),
-                const SectionTitle('Movement tracking'),
-                const SizedBox(height: AppSpace.sm),
-                const _MovementMedia(),
-                const SizedBox(height: AppSpace.xxl),
-                const SectionTitle('Movement metrics'),
-                const SizedBox(height: AppSpace.sm),
-                _MetricsPanel(metrics: result.metrics),
-                const SizedBox(height: AppSpace.xxl),
-                const SectionTitle('Technique insight'),
-                const SizedBox(height: AppSpace.sm),
-                _InsightCard(text: result.techniqueInsight),
-                const SizedBox(height: AppSpace.lg),
-                _FocusCard(text: result.recommendation),
-                const SizedBox(height: AppSpace.xl),
-                AppButton(
-                  label: 'View Recommended Drill',
-                  icon: Icons.play_arrow_rounded,
-                  onPressed: () => Navigator.push(
-                    context,
-                    appRoute(const DrillScreen()),
-                  ),
-                ),
-                const SizedBox(height: AppSpace.sm),
-                AppButton(
-                  label:
-                      appState.sessionSaved ? 'View Progress' : 'Save Session',
-                  icon: appState.sessionSaved
-                      ? Icons.show_chart_rounded
-                      : Icons.bookmark_add_outlined,
-                  variant: AppButtonVariant.tonal,
-                  onPressed: () {
-                    if (appState.sessionSaved) {
-                      _openProgress(context);
-                      return;
-                    }
-                    appState.saveSession();
-                    HapticFeedback.mediumImpact();
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: const Row(
-                          children: [
-                            Icon(
-                              Icons.check_circle_rounded,
-                              color: AppColors.mint,
-                            ),
-                            SizedBox(width: 10),
-                            Expanded(
-                                child: Text('Session saved to your progress')),
-                          ],
-                        ),
-                        action: SnackBarAction(
-                          label: 'VIEW',
-                          textColor: AppColors.mint,
-                          onPressed: () => _openProgress(context),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ScoreHero extends StatelessWidget {
-  const _ScoreHero({required this.result});
-
-  final AnalysisResult result;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(AppSpace.xl),
-      decoration: BoxDecoration(
-        color: AppColors.forestDeep,
-        borderRadius: BorderRadius.circular(AppRadius.xl),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x25123B31),
-            blurRadius: 30,
-            offset: Offset(0, 14),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          ScoreRing(score: result.overallScore, size: 142, dark: true),
-          const SizedBox(width: AppSpace.lg),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Strong, consistent session',
-                  style: context.text.titleLarge?.copyWith(
-                    color: AppColors.paper,
-                  ),
-                ),
-                const SizedBox(height: AppSpace.sm),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.mint.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.trending_up_rounded,
-                        color: AppColors.mint,
-                        size: 17,
-                      ),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          result.comparison,
-                          style: context.text.bodySmall?.copyWith(
-                            color: AppColors.mint,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MovementMedia extends StatefulWidget {
-  const _MovementMedia();
-
-  @override
-  State<_MovementMedia> createState() => _MovementMediaState();
-}
-
-class _MovementMediaState extends State<_MovementMedia> {
-  bool _playing = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return PressableScale(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        setState(() => _playing = !_playing);
-      },
-      semanticLabel: _playing
-          ? 'Pause movement tracking preview'
-          : 'Play movement tracking preview',
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-        child: AspectRatio(
-          aspectRatio: 1.2,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Image.asset(
-                'assets/images/wheelchair_athlete.png',
-                fit: BoxFit.cover,
-                alignment: const Alignment(0, 0.28),
-              ),
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0x22000000), Color(0x8F081B17)],
-                    stops: [0.5, 1],
-                  ),
-                ),
-              ),
-              const TrackingOverlay(),
-              Center(
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 220),
-                  width: 62,
-                  height: 62,
-                  decoration: BoxDecoration(
-                    color: AppColors.paper.withValues(alpha: 0.92),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                    color: AppColors.forest,
-                    size: 32,
-                  ),
-                ),
-              ),
-              Positioned(
-                left: AppSpace.md,
-                right: AppSpace.md,
-                bottom: AppSpace.md,
+      appBar: AppBar(
+          title: Text(
+              r.isReference ? 'Your movement reference' : 'Session analysis',
+              style: context.text.titleMedium),
+          actions: [
+            IconButton(
+                tooltip: 'Home',
+                onPressed: () => _home(0),
+                icon: const Icon(Icons.home_outlined))
+          ]),
+      body: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+          children: [
+            Text(
+                r.isReference
+                    ? 'A starting point\nthat’s yours.'
+                    : 'Your movement,\nin perspective.',
+                style: context.text.headlineLarge),
+            const SizedBox(height: 12),
+            Text(
+                'Wheelchair propulsion · ${r.profile.sideLabel} arm\n${r.dateLabel}',
+                style: context.text.bodyMedium
+                    ?.copyWith(color: AppColors.inkMuted)),
+            const SizedBox(height: 24),
+            AppCard(
+                color: AppColors.forest,
+                padding: const EdgeInsets.all(24),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          _playing ? 'TRACKING PREVIEW' : 'TAP TO PREVIEW',
-                          style: context.text.bodySmall?.copyWith(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.8,
-                            fontSize: 10,
-                          ),
-                        ),
-                        const Spacer(),
-                        Text(
-                          '00:06',
-                          style: context.text.bodySmall?.copyWith(
-                            color: Colors.white,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(AppRadius.pill),
-                      child: LinearProgressIndicator(
-                        value: _playing ? 0.68 : 0.22,
-                        minHeight: 4,
-                        backgroundColor: Colors.white24,
-                        color: AppColors.mint,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Pill('OBSERVED ELBOW RANGE', dark: true),
+                      const SizedBox(height: 24),
+                      TweenAnimationBuilder<double>(
+                          tween: Tween(begin: 0, end: 1),
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 800),
+                          builder: (context, v, _) => Text(
+                              '${(r.minElbow * v).round()}–${(r.maxElbow * v).round()}°',
+                              style: context.text.displayLarge?.copyWith(
+                                  fontSize: 49,
+                                  color: AppColors.paper,
+                                  letterSpacing: -2))),
+                      const SizedBox(height: 12),
+                      Text('2D estimate · central 90% of clear frames',
+                          style: context.text.bodySmall
+                              ?.copyWith(color: AppColors.sageSoft)),
+                      const SizedBox(height: 24),
+                      SizedBox(
+                          height: 78,
+                          width: double.infinity,
+                          child: CustomPaint(painter: ElbowTracePainter(r))),
+                      const SizedBox(height: 12),
+                      Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('0 seconds',
+                                style: context.text.bodySmall
+                                    ?.copyWith(color: AppColors.sage)),
+                            Text(
+                                '${(r.pose.durationMs / 1000).toStringAsFixed(1)} seconds',
+                                style: context.text.bodySmall
+                                    ?.copyWith(color: AppColors.sage))
+                          ]),
+                    ])),
+            const SizedBox(height: 12),
+            AppCard(
+                child: Column(children: [
+              _MetricRow('Clear arm tracking', '${(r.coverage * 100).round()}%',
+                  'Quality of the recording—not a movement score'),
+              const Divider(height: 28),
+              _MetricRow('Repeated elbow cycles', '${r.cycles}',
+                  'A motion proxy; wheel contact is not detected'),
+              const Divider(height: 28),
+              _MetricRow(
+                  'Cycle-time variation',
+                  r.cycleVariation == null
+                      ? 'Not enough data'
+                      : '${r.cycleVariation!.toStringAsFixed(1)}%',
+                  r.cycleVariation == null
+                      ? 'Needs 4+ cycles and at least 85% clear tracking'
+                      : 'Spread in cycle duration relative to its average'),
+            ])),
+            const SizedBox(height: 28),
+            const SectionTitle('See what was measured'),
+            const SizedBox(height: 12),
+            AppCard(
+                padding: const EdgeInsets.all(12),
+                child: VideoReview(
+                    key: ValueKey(r.videoPath),
+                    path: r.videoPath,
+                    pose: r.pose,
+                    profile: r.profile)),
+            const SizedBox(height: 10),
+            Text(
+                'Only reliable points on your selected arm are drawn. Tracking gaps remain gaps.',
+                style: context.text.bodySmall),
+            const SizedBox(height: 28),
+            const SectionTitle('Your session notes'),
+            const SizedBox(height: 12),
+            NoteCard(
+                title: r.isReference
+                    ? 'Your reference, not your limit'
+                    : 'Compared with your reference',
+                body:
+                    '${PropulsionAnalyzer.comparison(r)}${r.referenceMin != null ? '\nReference: ${r.referenceMin!.round()}–${r.referenceMax!.round()}°.' : ''}',
+                icon: Icons.person_outline_rounded),
+            const SizedBox(height: 12),
+            NoteCard(
+                title: 'Rhythm, without a grade',
+                body: r.cycleVariation == null
+                    ? 'We found repeated motion, but not enough clear cycles for a timing comparison. A longer, steady-camera clip can help.'
+                    : 'Cycle duration varied by ${r.cycleVariation!.toStringAsFixed(1)}% relative to its average. Compare future sessions at the same pace and camera position; this is not a validated technique rating.',
+                icon: Icons.waves_rounded),
+            const SizedBox(height: 12),
+            NoteCard(
+                title: 'Respect your own movement',
+                body:
+                    '${r.profile.armMovement == ArmMovement.limited ? 'You selected limited arm movement. Keep using your comfortable range; do not chase a larger angle.' : 'Repeat familiar, comfortable strokes. A larger elbow range is not automatically an improvement.'} ${r.profile.trunkSupport ? 'Keep your usual trunk support. No trunk-rotation task is prescribed.' : 'No leg or trunk-rotation tasks are prescribed.'}',
+                icon: Icons.accessible_forward_rounded),
+            const SizedBox(height: 20),
+            const NoteCard(
+                title: 'What this cannot tell you',
+                body:
+                    'Not a medical assessment or a safe range-of-motion test. A single side view cannot establish bilateral symmetry, shoulder force, injury risk or sport eligibility. The general pose model is not yet validated for wheelchair athletes.'),
+            if (!r.isReference) ...[
+              const SizedBox(height: 20),
+              AppButton(
+                  label: 'Repeat the propulsion drill',
+                  variant: AppButtonVariant.tonal,
+                  onPressed: () =>
+                      Navigator.push(context, appRoute(const DrillScreen())))
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MetricsPanel extends StatelessWidget {
-  const _MetricsPanel({required this.metrics});
-
-  final List<AnalysisMetric> metrics;
-
-  @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      child: Column(
-        children: List.generate(metrics.length, (index) {
-          final metric = metrics[index];
-          return Padding(
-            padding: EdgeInsets.only(
-              bottom: index == metrics.length - 1 ? 0 : AppSpace.lg,
-            ),
-            child: _MetricRow(metric: metric, index: index),
-          );
-        }),
-      ),
+          ]),
+      bottomNavigationBar: SafeArea(
+          top: false,
+          minimum: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+          child: AppButton(
+            label: saved
+                ? (r.isReference
+                    ? 'Record training session'
+                    : 'Saved · view progress')
+                : (r.isReference ? 'Use as my reference' : 'Save session'),
+            icon: saved ? Icons.check_rounded : Icons.bookmark_border_rounded,
+            loading: _saving,
+            onPressed: saved
+                ? () {
+                    if (r.isReference) {
+                      Navigator.pushReplacement(
+                          context,
+                          appRoute(
+                              const CaptureGuideScreen(isReference: false)));
+                    } else {
+                      _home(2);
+                    }
+                  }
+                : _save,
+          )),
     );
   }
 }
 
 class _MetricRow extends StatelessWidget {
-  const _MetricRow({required this.metric, required this.index});
-
-  final AnalysisMetric metric;
-  final int index;
-
+  const _MetricRow(this.label, this.value, this.detail);
+  final String label, value, detail;
   @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: index.isEven
-                ? AppColors.sageSoft
-                : AppColors.amber.withValues(alpha: 0.18),
-            borderRadius: BorderRadius.circular(AppRadius.md),
-          ),
-          child: Icon(
-            index < 2 ? Icons.architecture_rounded : Icons.sync_rounded,
-            color: AppColors.forest,
-            size: 21,
-          ),
-        ),
-        const SizedBox(width: AppSpace.md),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+  Widget build(BuildContext context) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 20,
+            runSpacing: 6,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(metric.label, style: context.text.bodyMedium),
-                  ),
-                  Text(
-                    metric.value,
-                    style: context.text.titleLarge?.copyWith(
-                      color: AppColors.forestDeep,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              LayoutBuilder(
-                builder: (context, constraints) => Stack(
-                  children: [
-                    Container(
-                      height: 3,
-                      width: constraints.maxWidth,
-                      color: AppColors.line,
-                    ),
-                    AnimatedContainer(
-                      duration: Duration(milliseconds: 650 + index * 100),
-                      curve: Curves.easeOutCubic,
-                      height: 3,
-                      width: constraints.maxWidth * metric.normalizedValue,
-                      color: AppColors.forest,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
+              Text(label, style: context.text.titleMedium),
+              Text(value,
+                  style: context.text.titleLarge
+                      ?.copyWith(color: AppColors.forest))
+            ]),
+        const SizedBox(height: 6),
+        Text(detail, style: context.text.bodySmall),
+      ]);
 }
 
-class _InsightCard extends StatelessWidget {
-  const _InsightCard({required this.text});
-
-  final String text;
+class ElbowTracePainter extends CustomPainter {
+  const ElbowTracePainter(this.result);
+  final AnalysisResult result;
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final y in [0.0, size.height / 2, size.height]) {
+      canvas.drawLine(
+          Offset(0, y),
+          Offset(size.width, y),
+          Paint()
+            ..color = Colors.white12
+            ..strokeWidth = 1);
+    }
+    final path = Path();
+    bool connected = false;
+    for (final frame in result.pose.frames) {
+      final angle = PropulsionAnalyzer.elbowAngle(
+          frame, result.profile, result.pose.width, result.pose.height);
+      if (angle == null) {
+        connected = false;
+        continue;
+      }
+      final x = frame.ms / math.max(1, result.pose.durationMs) * size.width;
+      final y = size.height * (1 - angle / 180);
+      if (connected) {
+        path.lineTo(x, y);
+      } else {
+        path.moveTo(x, y);
+        connected = true;
+      }
+    }
+    canvas.drawPath(
+        path,
+        Paint()
+          ..color = AppColors.mint
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.5
+          ..strokeCap = StrokeCap.round);
+  }
 
   @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      color: AppColors.sageSoft,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(Icons.auto_awesome_rounded, color: AppColors.forest),
-          const SizedBox(width: AppSpace.md),
-          Expanded(
-            child: Text(
-              text,
-              style: context.text.bodyLarge?.copyWith(height: 1.55),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _FocusCard extends StatelessWidget {
-  const _FocusCard({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(AppSpace.lg),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFEBD2),
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'FOCUS NEXT',
-            style: context.text.bodySmall?.copyWith(
-              color: const Color(0xFF83521C),
-              letterSpacing: 1.1,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: AppSpace.xs),
-          Text(text, style: context.text.bodyLarge),
-        ],
-      ),
-    );
-  }
+  bool shouldRepaint(covariant ElbowTracePainter old) => old.result != result;
 }

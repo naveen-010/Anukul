@@ -1,296 +1,193 @@
 import 'package:flutter/material.dart';
-
+import '../app_state.dart';
+import '../models/analysis_result.dart';
 import '../navigation.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_widgets.dart';
+import '../widgets/journey_widgets.dart';
 import 'camera_screen.dart';
 
 class SetupScreen extends StatefulWidget {
   const SetupScreen({super.key});
-
   @override
   State<SetupScreen> createState() => _SetupScreenState();
 }
 
 class _SetupScreenState extends State<SetupScreen> {
-  String _angle = 'Side View';
-
+  ArmSide _side = ArmSide.right;
+  ArmMovement _movement = ArmMovement.comfortable;
+  bool _support = false, _loaded = false, _saving = false;
+  String _equipment = 'Manual wheelchair';
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        leadingWidth: 72,
-        leading: const Padding(
-          padding: EdgeInsets.only(left: AppSpace.md),
-          child: AppBackButton(),
-        ),
-      ),
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                physics: const BouncingScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpace.lg,
-                  AppSpace.xs,
-                  AppSpace.lg,
-                  AppSpace.xl,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('New Analysis', style: context.text.headlineLarge),
-                    const SizedBox(height: AppSpace.xs),
-                    Text(
-                      "Tell Anukul what you're training today.",
-                      style: context.text.bodyLarge?.copyWith(
-                        color: AppColors.inkMuted,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpace.xxl),
-                    const _SetupField(
-                      label: 'Sport',
-                      value: 'Wheelchair Racing',
-                      icon: Icons.sports_score_outlined,
-                    ),
-                    const SizedBox(height: AppSpace.sm),
-                    const _SetupField(
-                      label: 'Movement',
-                      value: 'Wheelchair Propulsion',
-                      icon: Icons.motion_photos_on_outlined,
-                    ),
-                    const SizedBox(height: AppSpace.sm),
-                    const _SetupField(
-                      label: 'Athlete profile',
-                      value: 'Wheelchair Athlete',
-                      icon: Icons.accessibility_new_rounded,
-                    ),
-                    const SizedBox(height: AppSpace.xxl),
-                    Text('Camera angle', style: context.text.titleLarge),
-                    const SizedBox(height: AppSpace.sm),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _AngleOption(
-                            label: 'Side View',
-                            icon: Icons.airline_seat_recline_normal_rounded,
-                            selected: _angle == 'Side View',
-                            onTap: () => setState(() => _angle = 'Side View'),
-                          ),
-                        ),
-                        const SizedBox(width: AppSpace.sm),
-                        Expanded(
-                          child: _AngleOption(
-                            label: 'Front View',
-                            icon: Icons.person_outline_rounded,
-                            selected: false,
-                            comingSoon: true,
-                            onTap: () => showFeatureSheet(
-                              context,
-                              title: 'Front View is coming soon',
-                              description:
-                                  'This prototype is tuned for side-view wheelchair propulsion. More camera angles will be added with the real analysis system.',
-                              icon: Icons.view_in_ar_outlined,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpace.xxl),
-                    const _CameraGuidance(),
-                  ],
-                ),
-              ),
-            ),
-            Container(
-              padding: EdgeInsets.fromLTRB(
-                AppSpace.lg,
-                AppSpace.sm,
-                AppSpace.lg,
-                AppSpace.md + MediaQuery.viewPaddingOf(context).bottom,
-              ),
-              decoration: const BoxDecoration(
-                color: AppColors.cream,
-                boxShadow: [
-                  BoxShadow(
-                    color: Color(0x0F123B31),
-                    blurRadius: 20,
-                    offset: Offset(0, -8),
-                  ),
-                ],
-              ),
-              child: AppButton(
-                label: 'Continue to Camera',
-                icon: Icons.arrow_forward_rounded,
-                onPressed: () => Navigator.push(
-                  context,
-                  appRoute(const CameraScreen(), immersive: true),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_loaded) {
+      final p = AnukulScope.of(context).profile;
+      _side = p.side;
+      _movement = p.armMovement;
+      _support = p.trunkSupport;
+      _equipment = p.equipment;
+      _loaded = true;
+    }
   }
-}
 
-class _SetupField extends StatelessWidget {
-  const _SetupField({
-    required this.label,
-    required this.value,
-    required this.icon,
-  });
-
-  final String label;
-  final String value;
-  final IconData icon;
+  Future<void> _continue() async {
+    setState(() => _saving = true);
+    final state = AnukulScope.of(context);
+    try {
+      await state.setProfile(MovementProfile(
+          side: _side,
+          armMovement: _movement,
+          trunkSupport: _support,
+          equipment: _equipment));
+      if (!mounted) return;
+      await Navigator.push(context,
+          appRoute(CaptureGuideScreen(isReference: !state.calibrated)));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'Could not save preferences. Check available storage and try again.')));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
 
   @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      padding: const EdgeInsets.all(AppSpace.md),
-      onTap: () => showFeatureSheet(
-        context,
-        title: value,
-        description:
-            'This is the supported selection for the first Anukul prototype.',
-        icon: icon,
-      ),
-      semanticLabel: '$label, $value',
-      child: Row(
+  Widget build(BuildContext context) => JourneyPage(
+        eyebrow: '01 / Your setup',
+        title: 'Your movement.\nYour starting point.',
+        subtitle:
+            'Tell us how you train. A diagnosis does not tell us how you move.',
+        bottom: AppButton(
+            label: 'Continue',
+            onPressed: _movement == ArmMovement.notTrackable ? null : _continue,
+            loading: _saving,
+            icon: Icons.arrow_forward_rounded),
         children: [
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: AppColors.sageSoft,
-              borderRadius: BorderRadius.circular(AppRadius.md),
-            ),
-            child: Icon(icon, color: AppColors.forest),
-          ),
-          const SizedBox(width: AppSpace.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: context.text.bodySmall),
-                const SizedBox(height: 3),
-                Text(value, style: context.text.titleMedium),
-              ],
-            ),
-          ),
-          const Icon(Icons.expand_more_rounded, color: AppColors.inkMuted),
+          const NoteCard(
+              title: 'Wheelchair Badminton',
+              body:
+                  'Supported drill: straight-line wheelchair propulsion. Racket technique and rallies are not analyzed.',
+              icon: Icons.sports_tennis_rounded,
+              dark: true),
+          const SizedBox(height: 28),
+          const SectionTitle('Your equipment'),
+          const SizedBox(height: 12),
+          for (final equipment in ['Manual wheelchair', 'Sports wheelchair'])
+            ChoiceTile(
+                title: equipment,
+                subtitle: equipment == 'Manual wheelchair'
+                    ? 'Handrim-propelled everyday chair'
+                    : 'Handrim-propelled court chair',
+                selected: _equipment == equipment,
+                icon: Icons.accessible_forward_rounded,
+                onTap: () => setState(() => _equipment = equipment)),
+          const SizedBox(height: 20),
+          const SectionTitle('Arm facing the camera'),
+          const SizedBox(height: 12),
+          for (final side in ArmSide.values)
+            ChoiceTile(
+                title: '${side == ArmSide.left ? 'Left' : 'Right'} arm',
+                subtitle: 'Film from this side throughout both recordings',
+                selected: _side == side,
+                onTap: () => setState(() => _side = side)),
+          const SizedBox(height: 20),
+          const SectionTitle('What applies to this arm?'),
+          const SizedBox(height: 12),
+          ChoiceTile(
+              title: 'Comfortable movement',
+              subtitle: 'I can repeat my usual propulsion stroke',
+              selected: _movement == ArmMovement.comfortable,
+              onTap: () => setState(() => _movement = ArmMovement.comfortable)),
+          ChoiceTile(
+              title: 'Limited movement',
+              subtitle: 'Keep instructions within my comfortable movement',
+              selected: _movement == ArmMovement.limited,
+              onTap: () => setState(() => _movement = ArmMovement.limited)),
+          ChoiceTile(
+              title: 'Different tracking needs',
+              subtitle:
+                  'Shoulder, elbow or wrist is absent, covered or replaced by a prosthesis',
+              selected: _movement == ArmMovement.notTrackable,
+              onTap: () =>
+                  setState(() => _movement = ArmMovement.notTrackable)),
+          if (_movement == ArmMovement.notTrackable)
+            const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: NoteCard(
+                    title: 'Not supported by this version',
+                    body:
+                        'This model cannot reliably interpret prosthetic or missing arm landmarks. Try the other side only if it suits your movement. We will not invent joints or advice.')),
+          const SizedBox(height: 16),
+          AppCard(
+              child: Material(
+                  color: Colors.transparent,
+                  child: SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('I use trunk support'),
+                      subtitle: const Text(
+                          'Keep my usual support; no trunk-rotation tasks'),
+                      value: _support,
+                      onChanged: (v) => setState(() => _support = v)))),
+          const SizedBox(height: 20),
+          Text(
+              'No leg movements are requested. Changing your setup requires a new reference. Sport eligibility is not assessed here.',
+              style: context.text.bodySmall),
         ],
-      ),
-    );
-  }
+      );
 }
 
-class _AngleOption extends StatelessWidget {
-  const _AngleOption({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-    this.comingSoon = false,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final bool comingSoon;
-  final VoidCallback onTap;
-
+class CaptureGuideScreen extends StatelessWidget {
+  const CaptureGuideScreen({required this.isReference, super.key});
+  final bool isReference;
   @override
   Widget build(BuildContext context) {
-    return PressableScale(
-      onTap: onTap,
-      semanticLabel: comingSoon ? '$label, coming soon' : '$label, selected',
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 220),
-        height: 118,
-        padding: const EdgeInsets.all(AppSpace.md),
-        decoration: BoxDecoration(
-          color: selected ? AppColors.forest : AppColors.paper,
-          borderRadius: BorderRadius.circular(AppRadius.lg),
-          border: selected
-              ? null
-              : Border.all(color: AppColors.line.withValues(alpha: 0.7)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(
-              icon,
-              color: selected ? AppColors.mint : AppColors.inkMuted,
-            ),
-            const Spacer(),
-            Text(
-              label,
-              style: context.text.titleMedium?.copyWith(
-                color: selected ? AppColors.paper : AppColors.ink,
-              ),
-            ),
-            if (comingSoon)
-              Text(
-                'Coming soon',
-                style: context.text.bodySmall?.copyWith(fontSize: 11),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _CameraGuidance extends StatelessWidget {
-  const _CameraGuidance();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(AppSpace.lg),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFEBD2),
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: AppColors.amber.withValues(alpha: 0.22),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.lightbulb_outline_rounded,
-              color: Color(0xFF83521C),
-            ),
-          ),
-          const SizedBox(width: AppSpace.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Set up for a clear view',
-                    style: context.text.titleMedium),
-                const SizedBox(height: AppSpace.xs),
-                Text(
-                  'Position your phone so your upper body and wheelchair remain fully visible throughout the movement.',
-                  style: context.text.bodyMedium?.copyWith(
-                    color: AppColors.inkMuted,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+    final profile = AnukulScope.of(context).profile;
+    return JourneyPage(
+      eyebrow: isReference ? '02 / Personal reference' : '03 / Train',
+      title: isReference
+          ? 'Show us your\nnatural rhythm.'
+          : 'Make this session\nyour own.',
+      subtitle: isReference
+          ? 'A short reference recording helps us compare you with you—not an ideal-body template.'
+          : 'Repeat the same drill, camera position and comfortable pace for a meaningful comparison.',
+      bottom: AppButton(
+          label: 'Open camera',
+          icon: Icons.videocam_outlined,
+          onPressed: () => Navigator.push(
+              context,
+              appRoute(CameraScreen(isReference: isReference),
+                  immersive: true))),
+      children: [
+        ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: AspectRatio(
+                aspectRatio: 1.55,
+                child: Image.asset('assets/images/wheelchair_court.png',
+                    fit: BoxFit.cover))),
+        const SizedBox(height: 8),
+        Text('Illustration · use your usual chair and support',
+            style: context.text.bodySmall),
+        const SizedBox(height: 16),
+        StepRow('1', '${profile.sideLabel} side, steady phone',
+            'Keep one athlete, the wheelchair, and your shoulder, elbow and wrist visible. Use a clear, level space.'),
+        StepRow(
+            '2',
+            profile.armMovement == ArmMovement.limited
+                ? 'Use your usual limited range'
+                : 'Repeat your comfortable stroke',
+            'Record 10–20 seconds of familiar straight-line propulsion. No arm raises, forced extension or trunk rotation.'),
+        const StepRow('3', 'Only what feels comfortable',
+            'Stop if uncomfortable. This is movement observation, not a fitness test or a medical assessment.'),
+        const SizedBox(height: 16),
+        NoteCard(
+            title: 'Private by design',
+            body:
+                'Video is processed on this Android device. No upload, account or coach is required. ${profile.trunkSupport ? 'Keep your normal trunk support in place.' : 'Keep your usual seated position.'}',
+            icon: Icons.shield_outlined),
+      ],
     );
   }
 }

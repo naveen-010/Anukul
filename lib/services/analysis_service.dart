@@ -1,45 +1,50 @@
-import '../data/mock_data.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import '../models/analysis_result.dart';
 
 abstract interface class AnalysisService {
-  Stream<AnalysisProgress> analyzeMockVideo();
+  Stream<double> get progress;
+  Future<PoseVideo> analyze(String videoPath);
+  Future<void> cancel();
 }
 
-class AnalysisProgress {
-  const AnalysisProgress({
-    required this.progress,
-    required this.stageIndex,
-    this.result,
-  });
-
-  final double progress;
-  final int stageIndex;
-  final AnalysisResult? result;
-}
-
-class MockAnalysisService implements AnalysisService {
+class MediaPipeAnalysisService implements AnalysisService {
+  static const _channel = MethodChannel('anukul/pose');
+  static const _events = EventChannel('anukul/pose_progress');
+  static bool get supported =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   @override
-  Stream<AnalysisProgress> analyzeMockVideo() async* {
-    const checkpoints = <({double progress, int stage})>[
-      (progress: 0.18, stage: 0),
-      (progress: 0.43, stage: 1),
-      (progress: 0.71, stage: 2),
-      (progress: 0.92, stage: 3),
-    ];
-
-    for (final checkpoint in checkpoints) {
-      await Future<void>.delayed(const Duration(milliseconds: 720));
-      yield AnalysisProgress(
-        progress: checkpoint.progress,
-        stageIndex: checkpoint.stage,
-      );
+  Stream<double> get progress =>
+      _events.receiveBroadcastStream().map((v) => (v as num).toDouble());
+  @override
+  Future<PoseVideo> analyze(String videoPath) async {
+    if (!supported) {
+      throw const AnalysisException(
+          'Real video analysis runs in the Android app. Install the APK to record or import a clip.');
     }
-
-    await Future<void>.delayed(const Duration(milliseconds: 500));
-    yield const AnalysisProgress(
-      progress: 1,
-      stageIndex: 3,
-      result: MockData.result,
-    );
+    try {
+      final result = await _channel
+          .invokeMapMethod<dynamic, dynamic>('analyze', {'path': videoPath});
+      if (result == null) {
+        throw const AnalysisException(
+            'No analysis was returned. Please try again.');
+      }
+      return PoseVideo.fromJson(result);
+    } on PlatformException catch (e) {
+      throw AnalysisException(
+          e.message ?? 'Video analysis failed. Try another recording.');
+    }
   }
+
+  @override
+  Future<void> cancel() async {
+    if (supported) await _channel.invokeMethod<void>('cancel');
+  }
+}
+
+class AnalysisException implements Exception {
+  const AnalysisException(this.message);
+  final String message;
+  @override
+  String toString() => message;
 }

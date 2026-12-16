@@ -1,321 +1,171 @@
 import 'package:flutter/material.dart';
-
 import '../app_state.dart';
+import '../navigation.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_widgets.dart';
+import '../widgets/journey_widgets.dart';
+import 'setup_screen.dart';
+import 'athlete_profile_screen.dart';
 
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
+  Future<void> _clear(BuildContext context) async {
+    final state = AnukulScope.of(context);
+    final clear = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        builder: (sheet) => SafeArea(
+            child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+                child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Delete local training data?',
+                          style: context.text.headlineMedium),
+                      const SizedBox(height: 12),
+                      Text(
+                          'This removes your athlete profile, reference, saved sessions and Anukul’s copies of your videos. Original gallery videos are not deleted. This cannot be undone.',
+                          style: context.text.bodyLarge),
+                      const SizedBox(height: 24),
+                      AppButton(
+                          label: 'Delete Anukul data',
+                          onPressed: () => Navigator.pop(sheet, true)),
+                      TextButton(
+                          onPressed: () => Navigator.pop(sheet, false),
+                          child: const Text('Keep my data')),
+                    ]))));
+    if (clear != true) return;
+    try {
+      await state.clear();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'Anukul’s saved data was deleted. Original gallery videos were kept.')));
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content:
+                Text('Could not delete all local data. Please try again.')));
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final state = AnukulScope.of(context);
     return SafeArea(
-      bottom: false,
-      child: CustomScrollView(
-        physics: const BouncingScrollPhysics(),
-        slivers: [
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpace.lg,
-              AppSpace.lg,
-              AppSpace.lg,
-              112,
-            ),
-            sliver: SliverList.list(
-              children: [
-                Text('Profile', style: context.text.headlineLarge),
-                const SizedBox(height: AppSpace.xl),
-                const _ProfileHero(),
-                const SizedBox(height: AppSpace.xxl),
-                const SectionTitle('Athlete profile'),
-                const SizedBox(height: AppSpace.sm),
-                AppCard(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpace.md,
-                    vertical: AppSpace.xs,
-                  ),
+        bottom: false,
+        child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 24, 20, 112),
+            children: [
+              Text('Your profile', style: context.text.headlineLarge),
+              const SizedBox(height: 12),
+              Text('Your movement is personal.\nYour setup should be, too.',
+                  style: context.text.bodyLarge
+                      ?.copyWith(color: AppColors.inkMuted)),
+              const SizedBox(height: 28),
+              AppCard(
+                  color: AppColors.forest,
                   child: Column(
-                    children: [
-                      _ProfileRow(
-                        icon: Icons.badge_outlined,
-                        title: 'Athlete Profile',
-                        subtitle: 'Sport, movement and training level',
-                        onTap: () => showFeatureSheet(
-                          context,
-                          title: 'Athlete Profile',
-                          description:
-                              'Naveen trains in wheelchair racing with a focus on efficient, repeatable propulsion mechanics.',
-                          icon: Icons.badge_outlined,
-                        ),
-                      ),
-                      _ProfileRow(
-                        icon: Icons.tune_rounded,
-                        title: 'Training Preferences',
-                        subtitle: 'Goals, prompts and session defaults',
-                        onTap: () => showFeatureSheet(
-                          context,
-                          title: 'Training Preferences',
-                          description:
-                              'Your default movement is wheelchair propulsion using a side-view camera angle.',
-                          icon: Icons.tune_rounded,
-                        ),
-                      ),
-                      _ProfileRow(
-                        icon: Icons.accessibility_new_rounded,
-                        title: 'Accessibility',
-                        subtitle: 'Display, motion and feedback options',
-                        onTap: () => showFeatureSheet(
-                          context,
-                          title: 'Accessibility',
-                          description:
-                              'Anukul follows your device text-size and reduced-motion preferences. More display controls are planned.',
-                          icon: Icons.accessibility_new_rounded,
-                          child: const _AccessibilityPreview(),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: AppSpace.xxl),
-                const SectionTitle('App settings'),
-                const SizedBox(height: AppSpace.sm),
-                AppCard(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpace.md,
-                    vertical: AppSpace.xs,
-                  ),
-                  child: Column(
-                    children: [
-                      _ProfileRow(
-                        icon: Icons.notifications_none_rounded,
-                        title: 'Notifications',
-                        subtitle: state.notificationsEnabled
-                            ? 'Session reminders are on'
-                            : 'Session reminders are off',
-                        trailing: Switch(
-                          value: state.notificationsEnabled,
-                          activeTrackColor: AppColors.forest,
-                          onChanged: state.setNotifications,
-                        ),
-                        onTap: () => state.setNotifications(
-                          !state.notificationsEnabled,
-                        ),
-                      ),
-                      _ProfileRow(
-                        icon: Icons.shield_outlined,
-                        title: 'Privacy',
-                        subtitle: 'Video and movement data controls',
-                        onTap: () => showFeatureSheet(
-                          context,
-                          title: 'Privacy',
-                          description:
-                              'This prototype does not upload or store real video. All session information is local sample data.',
-                          icon: Icons.shield_outlined,
-                        ),
-                      ),
-                      _ProfileRow(
-                        icon: Icons.info_outline_rounded,
-                        title: 'About Anukul',
-                        subtitle: 'Product vision and prototype notes',
-                        onTap: () => showFeatureSheet(
-                          context,
-                          title: 'About Anukul',
-                          description:
-                              'Anukul is building accessible movement analysis for adaptive athletes using an ordinary smartphone camera.',
-                          icon: Icons.info_outline_rounded,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: AppSpace.xxl),
-                Center(
-                  child: Text(
-                    'Prototype Version 0.1',
-                    style: context.text.bodySmall?.copyWith(
-                      color: AppColors.inkMuted.withValues(alpha: 0.72),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ProfileHero extends StatelessWidget {
-  const _ProfileHero();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(AppSpace.xl),
-      decoration: BoxDecoration(
-        color: AppColors.forestDeep,
-        borderRadius: BorderRadius.circular(AppRadius.xl),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 72,
-            height: 72,
-            decoration: BoxDecoration(
-              color: AppColors.mint,
-              borderRadius: BorderRadius.circular(AppRadius.lg),
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              'N',
-              style: context.text.headlineLarge?.copyWith(
-                color: AppColors.forestDeep,
-              ),
-            ),
-          ),
-          const SizedBox(width: AppSpace.lg),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Naveen',
-                  style: context.text.headlineMedium?.copyWith(
-                    color: AppColors.paper,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Wheelchair Racing',
-                  style: context.text.bodyMedium?.copyWith(
-                    color: AppColors.sage,
-                  ),
-                ),
-                const SizedBox(height: AppSpace.sm),
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.verified_rounded,
-                      color: AppColors.mint,
-                      size: 17,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '8 sessions completed',
-                      style: context.text.bodySmall?.copyWith(
-                        color: AppColors.mint,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.accessible_forward_rounded,
+                            size: 40, color: AppColors.mint),
+                        const SizedBox(height: 20),
+                        Text('Wheelchair Badminton',
+                            style: context.text.headlineMedium
+                                ?.copyWith(color: AppColors.paper)),
+                        const SizedBox(height: 10),
+                        Text(
+                            '${state.profile.equipment}\n${state.profile.sideLabel} arm · ${state.calibrated ? 'Reference ready' : 'Reference not set'}',
+                            style: context.text.bodyMedium
+                                ?.copyWith(color: AppColors.sageSoft)),
+                        const SizedBox(height: 20),
+                        Pill('${state.sessions.length} saved training sessions',
+                            dark: true)
+                      ])),
+              const SizedBox(height: 24),
+              _ProfileRow(
+                  'Athlete profile',
+                  '${state.classification.impairments.length} impairment groups · ${state.classification.badmintonClass ?? 'Class not set'}',
+                  Icons.person_outline_rounded,
+                  () => Navigator.push(
+                      context, appRoute(const AthleteProfileScreen()))),
+              _ProfileRow(
+                  'Movement preferences',
+                  'Arm, equipment and support',
+                  Icons.tune_rounded,
+                  () => Navigator.push(context, appRoute(const SetupScreen()))),
+              _ProfileRow(
+                  'Record a new reference',
+                  'Update your starting point',
+                  Icons.center_focus_strong_rounded,
+                  () => Navigator.push(context,
+                      appRoute(const CaptureGuideScreen(isReference: true)))),
+              _ProfileRow(
+                  'Accessibility',
+                  'Readable, captioned, touch-friendly',
+                  Icons.accessibility_new_rounded,
+                  () => showFeatureSheet(context,
+                      title: 'Designed to be accessible',
+                      description:
+                          'Instructions are written, recordings do not require audio, and controls have screen-reader labels. Android text-size and reduced-motion settings are respected where possible. Spoken coaching is not included in this version.',
+                      icon: Icons.accessibility_new_rounded)),
+              _ProfileRow(
+                  'Privacy & storage',
+                  'Local processing. No account.',
+                  Icons.shield_outlined,
+                  () => showFeatureSheet(context,
+                      title: 'Your video stays with you',
+                      description:
+                          'MediaPipe runs on this device. No videos, movement preferences or measurements are sent to a server. Saved sessions include a local video copy. Unsaved camera and imported clips may remain in app cache until Android clears it. Android cloud backup is disabled. Deleting local training data removes saved copies, not gallery originals.',
+                      icon: Icons.shield_outlined)),
+              _ProfileRow(
+                  'About the analysis',
+                  'Prepared demo + experimental live mode',
+                  Icons.info_outline_rounded,
+                  () => showFeatureSheet(context,
+                      title: 'What Anukul measures',
+                      description:
+                          'The main demo always replays the bundled badminton clip with precomputed MediaPipe Full landmarks and scripted guidance, regardless of input. The separate experimental mode uses MediaPipe Lite on your video. Neither model is validated for wheelchair athletes. Saved impairment groups are context only; they do not adapt the demo or assign a sport class.',
+                      icon: Icons.auto_graph_rounded)),
+              _ProfileRow(
+                  'Delete local training data',
+                  'Remove saved references and videos',
+                  Icons.delete_outline_rounded,
+                  () => _clear(context)),
+              const SizedBox(height: 24),
+              Text(
+                  'ANUKUL  /  RESEARCH PROTOTYPE 0.2\nOne sport. One drill. Your own reference.',
+                  textAlign: TextAlign.center,
+                  style: context.text.bodySmall),
+            ]));
   }
 }
 
 class _ProfileRow extends StatelessWidget {
-  const _ProfileRow({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-    this.trailing,
-  });
-
+  const _ProfileRow(this.title, this.subtitle, this.icon, this.onTap);
+  final String title, subtitle;
   final IconData icon;
-  final String title;
-  final String subtitle;
   final VoidCallback onTap;
-  final Widget? trailing;
-
   @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(AppRadius.md),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 76),
-        child: Row(
-          children: [
-            Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                color: AppColors.sageSoft,
-                borderRadius: BorderRadius.circular(AppRadius.sm),
-              ),
-              child: Icon(icon, color: AppColors.forest, size: 21),
-            ),
-            const SizedBox(width: AppSpace.sm),
+  Widget build(BuildContext context) => Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: AppCard(
+          onTap: onTap,
+          child: Row(children: [
+            Icon(icon, color: AppColors.forest),
+            const SizedBox(width: 14),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                   Text(title, style: context.text.titleMedium),
-                  const SizedBox(height: 3),
-                  Text(subtitle, style: context.text.bodySmall),
-                ],
-              ),
-            ),
-            const SizedBox(width: AppSpace.xs),
-            trailing ??
-                const Icon(
-                  Icons.arrow_forward_ios_rounded,
-                  size: 15,
-                  color: AppColors.inkMuted,
-                ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _AccessibilityPreview extends StatelessWidget {
-  const _AccessibilityPreview();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(AppSpace.md),
-      decoration: BoxDecoration(
-        color: AppColors.sageSoft,
-        borderRadius: BorderRadius.circular(AppRadius.md),
-      ),
-      child: const Column(
-        children: [
-          _PreviewRow(label: 'Comfortable touch targets'),
-          SizedBox(height: AppSpace.sm),
-          _PreviewRow(label: 'System text scaling'),
-          SizedBox(height: AppSpace.sm),
-          _PreviewRow(label: 'Reduced motion support'),
-        ],
-      ),
-    );
-  }
-}
-
-class _PreviewRow extends StatelessWidget {
-  const _PreviewRow({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        const Icon(Icons.check_circle_rounded,
-            color: AppColors.success, size: 20),
-        const SizedBox(width: AppSpace.xs),
-        Expanded(child: Text(label)),
-      ],
-    );
-  }
+                  const SizedBox(height: 5),
+                  Text(subtitle, style: context.text.bodySmall)
+                ])),
+            const Icon(Icons.chevron_right_rounded)
+          ])));
 }
